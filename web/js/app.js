@@ -1,10 +1,10 @@
-import { KINDS, ASSETS, UPCOMING, SAMPLE_WALLET, IS_SAMPLE, meta, ready, readWallet, getEvents, getEvent, summarize, ringScale } from './data.js?v=20261213b';
-import { Fan, play, still, drawTrace, drawProfile, sparkPath, sparkKnotX, ringSvg, pct, shortDate, whenLabel } from './fan.js?v=20261213b';
+import { KINDS, ASSETS, UPCOMING, SAMPLE_WALLET, IS_SAMPLE, meta, ready, walletService, readWallet, tokenList, getEvents, getEvent, summarize, ringScale } from './data.js?v=20261213c';
+import { Fan, play, still, drawTrace, drawProfile, sparkPath, sparkKnotX, ringSvg, pct, shortDate, whenLabel } from './fan.js?v=20261213c';
 
 const view = document.getElementById('view');
 const tip = document.getElementById('tip');
 const caution = document.getElementById('caution');
-const state = { hero: 'cpi', asset: 'sol', layer: 'wide', reading: 'all', showAll: false, wallet: null };
+const state = { hero: 'cpi', asset: 'sol', layer: 'wide', reading: 'all', showAll: false, wallet: null, service: 'live' };
 let live = [];   // fans and timers owned by the current view
 let redraw = []; // canvases to repaint when the theme changes
 let quick = false; // a control was used: redraw briskly, without the arrival sequence
@@ -39,6 +39,9 @@ function choice(name, options, current, label = name) {
 }
 const pick = (label, name, options, current) => `<div class="pick"><span>${label}</span>${choice(name, options, current, label)}</div>`;
 const nameOf = (e) => ASSETS[e.asset]?.name ?? e.asset.toUpperCase();
+const lastEvent = () => Object.keys(KINDS).map((id) => getEvents(id).at(-1)).sort((x, y) => x.t0 - y.t0).at(-1);
+// The archive: the API key has ended, or every release on the calendar has passed. The record stays as it is.
+const isArchive = () => state.service === 'ended' || !UPCOMING.some((u) => u.t0 > Date.now());
 const releases = (n) => `${n} release${n === 1 ? '' : 's'}`;
 
 // What a reader needs beside a chart: what each mark is, how to read it, where the numbers come from.
@@ -90,17 +93,18 @@ const open = (e) => (location.hash = `#/e/${e.kind}/${e.id}`);
 
 function home() {
   if (!KINDS[state.hero]) state.hero = Object.keys(KINDS)[0];
-  const next = UPCOMING.find((u) => u.t0 > Date.now());
+  const archive = isArchive(), last = lastEvent();
+  const next = archive ? null : UPCOMING.find((u) => u.t0 > Date.now());
   const k = KINDS[state.hero], events = getEvents(state.hero, 'sol'), s = summarize(events);
   const kinds = Object.values(KINDS), total = kinds.reduce((n, x) => n + getEvents(x.id).length, 0);
   const first = kinds.map((x) => x.since).sort()[0];
 
-  const monday = new Date(); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const monday = archive ? new Date(last.t0) : new Date(); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
   const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); return d; });
   const today = new Date().toDateString();
   const dayOf = (t) => new Date(t).toDateString();
   const week = days.map((d) => {
-    const coming = UPCOMING.filter((u) => dayOf(u.t0) === d.toDateString());
+    const coming = archive ? [] : UPCOMING.filter((u) => dayOf(u.t0) === d.toDateString());
     const done = kinds.flatMap((kind) => getEvents(kind.id).filter((e) => dayOf(e.t0) === d.toDateString()));
     return `<li class="${d.toDateString() === today ? 'is-today' : ''} ${d < new Date(today) ? 'is-past' : ''}">
       <span class="day">${d.toLocaleDateString('en-GB', { weekday: 'short' })} <b>${d.getDate()}</b></span>
@@ -128,20 +132,26 @@ function home() {
     <div>
       <h1>What Solana did after ${total} US economic announcements</h1>
       <p class="lede">A few scheduled US reports move every market each month: inflation, the Federal Reserve's interest rate, jobs. Catalyst lines them up, going back to ${first}, and shows what happened to SOL in the hours after each one: where the price went and how much was traded.</p>
+      ${archive ? `<p class="archive"><b>This is the archive.</b> It holds every one of these releases up to ${longDate(last.id)}. New ones are no longer added, and everything on record still opens.</p>` : ''}
     </div>
     ${next ? `<aside class="next">
       <p>The next announcement</p>
       <h2><a href="#/e/${next.kind}">${esc(KINDS[next.kind].name)}</a></h2>
       <p class="when">${localWhen(next.t0)}, ${esc(zoneName())} time</p>
       <p class="count"><small>comes out in</small><span data-countdown="${next.t0}">${countdown(next.t0)}</span></p>
-    </aside>` : ''}
+    </aside>` : `<aside class="next">
+      <p>The last one in the record</p>
+      <h2><a href="#/e/${last.kind}/${last.id}">${esc(KINDS[last.kind].name)}</a></h2>
+      <p class="when">${longDate(last.id)}</p>
+      <p class="count"><small>SOL an hour later</small><span class="${sign(last.h1)}">${pct(last.h1)}</span></p>
+    </aside>`}
   </section>
 
   <section class="plate">
     <header class="fig">
       <div>
         <h2>SOL in the day after each ${esc(k.subject)}</h2>
-        <p class="says">You are looking at <b>${s.n} past releases</b>, ${k.since} to today. One hour after the number came out, SOL was <b class="up">higher ${s.up1} times</b> and <b class="down">lower ${s.down1} times</b>.</p>
+        <p class="says">You are looking at <b>${s.n} past releases</b>, ${k.since} to ${longDate(events.at(-1).id)}. One hour after the number came out, SOL was <b class="up">higher ${s.up1} times</b> and <b class="down">lower ${s.down1} times</b>.</p>
       </div>
       ${pick('Announcement', 'hero', kinds.map((x) => [x.id, x.short, x.plain]), state.hero)}
     </header>
@@ -152,8 +162,8 @@ function home() {
   </section>
 
   <section class="week">
-    <h2>This week</h2>
-    <p class="caption">What is due this week, in ${esc(zoneName())} time. A day that has passed shows what SOL did.</p>
+    <h2>${archive ? 'The last week in the record' : 'This week'}</h2>
+    <p class="caption">${archive ? `The week of ${longDate(last.id)}, and what SOL did after each release in it.` : `What is due this week, in ${esc(zoneName())} time. A day that has passed shows what SOL did.`}</p>
     <ol class="thread">${week}</ol>
   </section>
 
@@ -407,13 +417,18 @@ function releasePage(kindId, id) {
 
 const WALLET_TROUBLE = {
   address: 'That does not look like a Solana address. It should be 32 to 44 letters and digits. Check it and try again.',
-  busy: 'Too many wallets are being read right now. Try again in a minute.',
-  upstream: 'The wallet could not be read just now. Try again in a moment.',
-  'no-key': 'Reading a wallet needs a Coingecko API key on the server, and this copy has none. The example wallet below works without it.',
-  'no-server': 'Reading a wallet needs a small server that keeps the API key out of this page, and this copy runs without it. The example wallet below works without it.',
-  'no-wallet': 'No Solana wallet was found in this browser. Paste an address instead.',
-  refused: 'The wallet was not connected. You can paste an address instead.',
+  busy: 'Too many wallets are being read right now. Try again in a minute, or choose your tokens below.',
+  upstream: 'The wallet could not be read just now. Try again in a moment, or choose your tokens below.',
+  'no-wallet': 'No Solana wallet was found in this browser. Paste an address, or choose your tokens below.',
+  refused: 'The wallet was not connected. Paste an address, or choose your tokens below.',
 };
+// Why wallets are not read here. The list of tokens takes their place.
+const NO_WALLETS = {
+  ended: 'Catalyst no longer reads wallets: its access to live balances has ended. The past record is all here.',
+  'no-key': 'This copy runs without a Coingecko API key, so it cannot read wallets. The past record is all here.',
+  'no-server': 'This copy runs without the small server that reads wallets. The past record is all here.',
+};
+const picked = new Set();
 const SHOWN = 12;   // cards on the page; smaller holdings are named under them
 let walletAsk = 0;
 
@@ -423,6 +438,7 @@ async function openWallet(address) {
   let next;
   try { next = { address, ...(await readWallet(address)) }; } catch (err) { next = { address, trouble: err.message }; }
   if (ask !== walletAsk) return;
+  if (NO_WALLETS[next.trouble]) { state.service = next.trouble; next = null; }
   state.wallet = next; redrawWallet();
 }
 async function connectWallet() {
@@ -433,6 +449,14 @@ async function connectWallet() {
     openWallet(String(answer?.publicKey ?? provider.publicKey));
   } catch { state.wallet = { trouble: 'refused' }; redrawWallet(); }
 }
+const showLabel = () => (picked.size ? `Show ${picked.size === 1 ? 'it' : `these ${picked.size}`}` : 'Choose at least one');
+function pickToken(button) {
+  const id = button.dataset.token, on = !picked.has(id), go = view.querySelector('[data-show-picked]');
+  if (on) picked.add(id); else picked.delete(id);
+  button.setAttribute('aria-pressed', on);
+  go.disabled = !picked.size; go.textContent = showLabel();
+  try { localStorage.setItem('catalyst-tokens', JSON.stringify([...picked])); } catch {}
+}
 function redrawWallet() {
   if (!/^#\/wallet/.test(location.hash)) return;
   const y = window.scrollY; quick = true; render(); quick = false; window.scrollTo(0, y);
@@ -441,17 +465,25 @@ function redrawWallet() {
 function walletPage(example) {
   const w = example ? SAMPLE_WALLET : state.wallet?.holdings ? state.wallet : null;
   const recent = getEvents('cpi', 'sol').slice(-6);
+  const closed = NO_WALLETS[state.service], tokens = example ? [] : tokenList();
+  if (!picked.size && !w) try { JSON.parse(localStorage.getItem('catalyst-tokens') ?? '[]').forEach((id) => picked.add(id)); } catch {}
+  [...picked].forEach((id) => { if (!example && !tokens.some((t) => t.id === id)) picked.delete(id); });
   const ask = `
-  <section class="connect">
+  ${closed ? `<p class="archive">${closed}</p>` : `<section class="connect">
     <button type="button" class="primary" data-caution-open>Connect a wallet</button>
     <p>Or paste an address to look without connecting.</p>
     <form data-form="address"><input type="text" name="address" id="address" value="${esc(state.wallet?.address ?? '')}" placeholder="Solana address" aria-label="Solana address" autocomplete="off" spellcheck="false" required><button type="submit" class="more"${state.wallet?.loading ? ' disabled' : ''}>Look</button></form>
     <p class="answer" role="status">${state.wallet?.loading ? 'Reading the wallet…' : esc(WALLET_TROUBLE[state.wallet?.trouble] ?? (state.wallet?.trouble ? WALLET_TROUBLE.upstream : ''))}</p>
-    <p><a href="#/wallet/example">Look at an example wallet</a></p>
+  </section>`}
+  <section class="choose">
+    <h2>${closed ? 'Choose the tokens you hold' : 'Or choose your tokens yourself'}</h2>
+    <p class="caption">${tokens.length} tokens on Solana have a record here. Nothing is read and nothing is sent: your choice stays in this browser.</p>
+    <div class="choice" role="group" aria-label="Tokens">${tokens.map((t) => `<button type="button" data-token="${esc(t.id)}" aria-pressed="${picked.has(t.id)}">${esc(t.name)}<small>${esc(t.long)}</small></button>`).join('')}</div>
+    <p class="go"><button type="button" class="primary" data-show-picked${picked.size ? '' : ' disabled'}>${showLabel()}</button> <a href="#/wallet/example">Look at an example wallet</a></p>
   </section>`;
   const card = (t) => {
     const share = t.share >= 0.01 ? `${Math.round(t.share * 100)}%` : 'Less than 1%';
-    const head = `<header><h3>${esc(t.name)}</h3><p>${esc(t.long)}</p><span class="share" style="--s:${t.share}">${share} of the wallet</span></header>`;
+    const head = `<header><h3>${esc(t.name)}</h3><p>${esc(t.long)}</p>${w.picked ? '' : `<span class="share" style="--s:${t.share}">${share} of the wallet</span>`}</header>`;
     if (t.flat) return `<article>${head}<p class="empty">A stablecoin: it holds its price by design, so there is nothing to draw.</p></article>`;
     const es = getEvents('cpi', t.id).slice(-6), sum = summarize(es), last = es[es.length - 1];
     return `<article>${head}
@@ -459,27 +491,28 @@ function walletPage(example) {
       <dl><div><dt>Higher an hour later</dt><dd>${sum.up1} of ${es.length}</dd></div><div><dt>Usual move in the first hour</dt><dd>${sum.medAbs1.toFixed(2)}%</dd></div><div><dt>A day after the last one, ${shortDate(last.id)}</dt><dd class="${sign(last.h24)}">${pct(last.h24)}</dd></div></dl>
     </article>`;
   };
-  const shown = w ? w.holdings.slice(0, SHOWN) : [], rest = w ? w.holdings.slice(SHOWN) : [], others = w?.others ?? [];
+  const most = w?.picked ? Infinity : SHOWN, shown = w ? w.holdings.slice(0, most) : [], rest = w ? w.holdings.slice(most) : [], others = w?.others ?? [];
   const list = (hs) => hs.slice(0, 20).map((h) => esc(h.name)).join(', ') + (hs.length > 20 ? ` and ${hs.length - 20} more` : '');
   const who = example ? `<b>An example wallet</b> ${none('with made-up shares. The token records are real.')}`
+    : w?.picked ? `<b>Your choice</b> ${none('kept in this browser only.')}`
     : w ? `<b>${esc(w.address.slice(0, 4))}…${esc(w.address.slice(-4))}</b> ${none('read a moment ago. Shares are by dollar value, among the tokens Coingecko lists.')}` : '';
   view.innerHTML = `
   <nav class="crumb"><a href="#/">Overview</a><span>Your tokens</span></nav>
   <section class="head">
     <h1>Your tokens after the last six inflation reports</h1>
-    <p class="lede">Catalyst reads which tokens a Solana wallet holds, then shows what each of them did in the day after recent CPI releases. It only reads. Nothing is signed and nothing moves.</p>
+    <p class="lede">${closed ? 'Choose the tokens you hold and see what each of them did in the day after recent CPI releases.' : 'Catalyst reads which tokens a Solana wallet holds, then shows what each of them did in the day after recent CPI releases. It only reads. Nothing is signed and nothing moves.'}</p>
   </section>
   ${!w ? ask : `
   <section class="holder">
     <p>${who}</p>
-    <button type="button" class="more" data-wallet-close>${example ? 'Read a wallet' : 'Close it'}</button>
+    <button type="button" class="more" data-wallet-close>${w.picked ? 'Change the tokens' : example ? (closed ? 'Choose your tokens' : 'Read a wallet') : 'Close it'}</button>
   </section>
   ${shown.length ? `<p class="says">You are looking at <b>${shown.length} token${shown.length === 1 ? '' : 's'}</b> and, for each, the <b>${recent.length} CPI releases</b> from ${shortDate(recent[0].id)} to ${shortDate(recent[recent.length - 1].id)}. In every small chart a line is one release: it starts at the release on the left and runs through the next 24 hours. Up means the token rose.</p>
   ${legend([['up', 'a release that left the token higher a day later'], ['down', 'one that left it lower'], ['gold', 'the typical release']])}
   <section class="tokens">${shown.map(card).join('')}</section>` : `<p class="says">${others.length ? 'None of the tokens in this wallet has a record here yet.' : 'This wallet holds no token that Coingecko lists with a price.'}</p>`}
   ${rest.length ? `<p class="caption">Smaller holdings, not drawn: ${list(rest)}.</p>` : ''}
   ${others.length ? `<p class="caption">Also held, with no record here yet: ${list(others)}.</p>` : ''}
-  <p class="source">Data: ${example ? '' : 'balances and '}each token's price every hour, from the Coingecko API. Release times from the ${esc(KINDS.cpi?.publisher ?? 'publisher')}.</p>`}`;
+  <p class="source">Data: ${example || w?.picked ? '' : 'balances and '}each token's price every hour, from the Coingecko API. Release times from the ${esc(KINDS.cpi?.publisher ?? 'publisher')}.</p>`}`;
 
   shown.forEach((t, i) => { if (!t.flat) mountFan(`tok-${t.id}`, { compact: true, delay: 200 + i * 140 }, { events: getEvents('cpi', t.id).slice(-6), layer: 'wide', animate: true }); });
 }
@@ -611,6 +644,12 @@ function set(key, value) {
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-set]');
   if (el) return set(el.dataset.set, el.dataset.value);
+  const token = ev.target.closest('[data-token]');
+  if (token) return pickToken(token);
+  if (ev.target.closest('[data-show-picked]')) {
+    walletAsk++; state.wallet = { picked: true, holdings: tokenList().filter((t) => picked.has(t.id)) };
+    redrawWallet(); window.scrollTo(0, 0); return;
+  }
   if (ev.target.closest('[data-wallet-close]')) {
     walletAsk++; state.wallet = null;
     if (location.hash === '#/wallet') return redrawWallet();
@@ -651,6 +690,17 @@ document.addEventListener('submit', (ev) => {
 
 document.getElementById('sample').hidden = !IS_SAMPLE;
 lastRoute = location.hash.split('/').slice(0, 3).join('/');
-Promise.all([ready, document.fonts.ready]).then(render, (err) => {
+// The pages do not wait long for the wallet service: if it answers late, only a page that depends on it is drawn again.
+const service = walletService().then((found) => { state.service = found; });
+const soon = Promise.race([service, new Promise((go) => setTimeout(go, 1200))]);
+Promise.all([ready, document.fonts.ready, soon]).then(() => {
+  const then = state.service;
+  render();
+  service.then(() => {
+    const at = location.hash.split('/')[1] ?? '';
+    if (state.service === then || !['', 'wallet'].includes(at)) return;
+    const y = window.scrollY; quick = true; render(); quick = false; window.scrollTo(0, y);
+  });
+}, (err) => {
   view.innerHTML = `<section class="head"><h1>The data did not load</h1><p class="lede">${esc(err.message)} Run <code>python3 pipeline/build_data.py</code> to build it, then reload.</p></section>`;
 });

@@ -80,11 +80,20 @@ export const SAMPLE_WALLET = {
 const STABLE = new Set(['usd-coin', 'tether', 'usds', 'paypal-usd', 'ethena-usde', 'usd1-wlfi', 'global-dollar', 'euro-coin', 'cash-4', 'usx', 'agora-dollar', 'first-digital-usd', 'dai', 'open-usd', 'usdgo']);
 const NATIVE = new Set(['solana', 'wrapped-solana']);
 
-// Asks the small server beside the site (server.py) which tokens an address holds. The API key never comes here.
+// The small server beside the site (server.py, or web/api/wallet/index.php on a PHP host) keeps the API key and reads
+// wallets. This asks whether it can: 'live', 'no-key', 'ended' (the key is past its date or refused) or 'no-server'.
+export async function walletService() {
+  let res;
+  try { res = await fetch('api/wallet/', { cache: 'no-store' }); } catch { return 'live'; }   // a bad connection is not an answer
+  if (!(res.headers.get('content-type') || '').includes('json')) return 'no-server';
+  return (await res.json().catch(() => ({}))).state ?? 'live';
+}
+
+// Asks it which tokens an address holds. The address goes in the body, so it stays out of access logs.
 export async function readWallet(address) {
   let res;
-  try { res = await fetch(`api/wallet/${encodeURIComponent(address)}`); } catch { throw new Error('upstream'); }
-  if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('no-server');
+  try { res = await fetch('api/wallet/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }), signal: AbortSignal.timeout(30000) }); } catch { throw new Error('upstream'); }
+  if (!(res.headers.get('content-type') || '').includes('json')) throw new Error(res.status >= 500 && res.status !== 501 ? 'upstream' : 'no-server');
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || 'upstream');
   const seen = new Map();
@@ -96,6 +105,9 @@ export async function readWallet(address) {
   const all = [...seen.values()].sort((a, b) => b.share - a.share), drawn = (h) => h.flat || store.has(`cpi|${h.id}`);
   return { holdings: all.filter(drawn), others: all.filter((h) => !drawn(h)) };
 }
+
+// Every token with a record, for choosing by hand when no wallet is read.
+export const tokenList = () => [...names].map(([id, t]) => ({ id, name: t.name, long: t.long })).filter((t) => store.has(`cpi|${t.id}`));
 
 const names = new Map([['sol', { name: 'SOL', long: 'Solana' }]]);
 const store = new Map();   // "kind|asset" -> events

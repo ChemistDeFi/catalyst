@@ -3,9 +3,10 @@
 
 Usage:  python3 server.py [port]        (4173 by default, then open http://localhost:4173)
 
-The site itself is static. "Your tokens" asks this server for /api/wallet/{address}; the server asks the
-Coingecko API which tokens the address holds and passes on names and shares. The key stays here: it is read
-from COINGECKO_API_KEY or .env and never reaches the browser. Without a key the rest of the site still works.
+The site itself is static. "Your tokens" sends an address to /api/wallet/; the server asks the Coingecko API
+which tokens it holds and passes on names and shares. The key stays here: it is read from COINGECKO_API_KEY or
+.env and never reaches the browser. Without a key, or once the key stops working, the rest of the site still
+works and visitors choose their tokens from a list. web/api/wallet/index.php does the same on a PHP host.
 """
 import functools, http.server, json, os, pathlib, re, sys, threading, time, urllib.error, urllib.request
 
@@ -13,7 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parent
 ADDRESS = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 KEEP = 60            # seconds an answer is reused
 PER_MINUTE = 60      # wallet reads a minute, all visitors together
-_cache, _asked, _lock = {}, [], threading.Lock()
+ASK_AGAIN = 3600     # seconds before a key the API refused is tried again
+_cache, _asked, _refused, _lock = {}, [], [0.0], threading.Lock()
 
 
 def api_key():
@@ -26,12 +28,16 @@ def api_key():
     return key
 
 
+def service_state():
+    """What the site is told: 'live', 'no-key', or 'ended' when the API no longer takes the key."""
+    return "no-key" if not api_key() else "ended" if time.time() - _refused[0] < ASK_AGAIN else "live"
+
+
 def read_wallet(address):
     """(status, answer) for an address. Only tokens Coingecko lists are passed on, with their share of the total."""
-    key = api_key()
-    if not key:
-        return 503, {"error": "no-key"}
-    now = time.time()
+    key, state, now = api_key(), service_state(), time.time()
+    if state != "live":
+        return 503, {"error": state}
     with _lock:
         hit = _cache.get(address)
         if hit and now - hit[0] < KEEP:
@@ -46,6 +52,9 @@ def read_wallet(address):
         with urllib.request.urlopen(req, timeout=20) as r:
             rows = json.load(r)["data"]["attributes"]["balances"]
     except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            _refused[0] = time.time()
+            return 503, {"error": "ended"}
         return (429, {"error": "busy"}) if e.code == 429 else (400, {"error": "address"}) if e.code in (400, 404, 422) else (502, {"error": "upstream"})
     except Exception:
         return 502, {"error": "upstream"}
@@ -68,12 +77,22 @@ def read_wallet(address):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
-        path = self.path.split("?", 1)[0]
-        if not path.startswith("/api/"):
-            return super().do_GET()
-        address = path[len("/api/wallet/"):] if path.startswith("/api/wallet/") else ""
-        status, answer = read_wallet(address) if ADDRESS.match(address) else (400, {"error": "address"})
-        body = json.dumps(answer).encode()
+        if self.path.split("?", 1)[0] == "/api/wallet/":
+            return self.answer(200, {"state": service_state()})
+        return self.answer(404, {"error": "unknown"}) if self.path.startswith("/api/") else super().do_GET()
+
+    def do_POST(self):
+        if self.path != "/api/wallet/" or "json" not in self.headers.get("Content-Type", ""):
+            return self.answer(404, {"error": "unknown"})
+        try:
+            address = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 500)))["address"]
+        except (ValueError, KeyError, TypeError):
+            address = ""
+        ok = isinstance(address, str) and ADDRESS.match(address)
+        self.answer(*(read_wallet(address) if ok else (400, {"error": "address"})))
+
+    def answer(self, status, body):
+        body = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -85,10 +104,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not self.path.startswith("/api/"):  # ask again each time, so an edited file shows on reload
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
-
-    def log_message(self, fmt, *args):  # addresses people look up are not written to the log
-        if not self.path.startswith("/api/"):
-            super().log_message(fmt, *args)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,8 @@ A few scheduled US reports move every market each month: inflation (CPI), the Fe
 
 Catalyst lines up **211 announcements since 2021** and draws that record. Every line starts at the minute the number was published.
 
+**Open it: [catalyst.chemistdefi.com](https://catalyst.chemistdefi.com)**
+
 ![The overview: 71 inflation reports drawn from one starting point, with the next announcement counting down](docs/img/overview.jpg)
 
 Built by [Chemist](https://x.com/ChemistDeFi) for [Long Tail: A Solana Hackathon](https://superteam.fun/earn/hackathon/long-tail). Data by [Coingecko API](https://www.coingecko.com/en/api).
@@ -85,11 +87,24 @@ Before connecting, it asks you to think twice. A pasted address is enough to sho
 
 ![The message shown before a wallet is connected](docs/img/before-you-connect.jpg)
 
+No wallet at hand? Choose your tokens from the list. The choice stays in your browser.
+
+![Choosing tokens by hand, from the 43 that have a record](docs/img/choose.jpg)
+
 ### 8. Day, night and phone
 
 ![The overview at night](docs/img/night.jpg)
 
 ![Three pages on a phone](docs/img/phone.jpg)
+
+### 9. When the API is not there
+
+The record does not depend on a live connection, so the site keeps working without one.
+
+- **A wallet cannot be read right now:** the page says so and offers the token list instead.
+- **The API key has ended:** the site turns into an archive. It says where the record stops, shows the last release in place of the countdown, and takes tokens from the list. Every chart, ring and table still opens.
+
+![The overview as an archive](docs/img/archive.jpg)
 
 ## What the record shows
 
@@ -114,7 +129,7 @@ cd catalyst
 python3 server.py
 ```
 
-Open http://localhost:4173. The data file is in the repository, so every chart works straight away, **without a key**. The example wallet works too.
+Open http://localhost:4173. The data file is in the repository, so every chart works straight away, **without a key**. You can choose your tokens from the list, and the example wallet works too.
 
 ### With a Coingecko API key
 
@@ -134,6 +149,10 @@ python3 pipeline/build_data.py
 
 A first build makes about 360 API calls and takes about three minutes. Answers about the past are kept in `pipeline/.cache`, so later builds ask only for what is new.
 
+### On a PHP host
+
+`web/` can be uploaded as it is. `web/api/wallet/index.php` then does the work of `server.py`; it reads the key from `catalyst-private/config.php`, a file outside the web root. The live site runs this way. On a host without PHP everything but reading a wallet works.
+
 ### Adding a release
 
 When a new number comes out, add its date to `pipeline/calendar.json` and run the pipeline once the day after it is over. It appears on every page.
@@ -149,7 +168,7 @@ Every price, volume and balance on the site comes from Coingecko API.
 | `/onchain/wallets/{address}/balances` | Which tokens a wallet holds and how much of it each one is | Your tokens |
 | `/coins/markets` | Token names and symbols | Your tokens |
 
-**The key stays on the server.** Only `pipeline/build_data.py` and `server.py` use it. The browser gets a finished data file, and for a wallet, names and shares.
+**The key stays on the server.** Only `pipeline/build_data.py` and the small server (`server.py`, or `index.php` on a PHP host) use it. The browser gets a finished data file, and for a wallet, names and shares.
 
 **Calls are spent once.** Past prices do not change, so they are asked for once and cached. A visitor to the charts costs no API call at all. A wallet costs one call, and the answer is reused for a minute.
 
@@ -168,7 +187,7 @@ flowchart LR
   C["Coingecko API<br/>Solana pool, by the minute"] --> P
   P --> D["web/data/events.json"]
   D --> S["The site in web/"]
-  S -- "a wallet address" --> V["server.py<br/>holds the API key"]
+  S -- "a wallet address" --> V["server.py or index.php<br/>holds the API key"]
   V --> W["Coingecko API<br/>wallet balances"]
   V -- "names and shares" --> S
 ```
@@ -181,6 +200,7 @@ web/
   js/data.js           loads the data, works out the figures, asks for a wallet
   css/catalyst.css     day and night, desktop and phone
   data/events.json     the record the site reads
+  api/wallet/index.php reads wallets on a PHP host
 pipeline/
   calendar.json        release days and times, with their sources
   build_data.py        builds events.json from the calendar and the API
@@ -207,7 +227,8 @@ Release days and times were read from the publishers' own pages: the US Bureau o
 - **Show every release, not an average.** An average of +1% can hide dozens of days that fell. The lines show the spread, and the gold one is the median.
 - **Say what the chart is.** Each one has a sentence with the coin, the number of releases and the dates, a legend with counts, and a note on how to read it.
 - **Name the sample.** Minute data covers far fewer releases than hourly data, so every figure says how many it was counted from.
-- **Ask for as little as possible.** An address is enough. Connecting is optional.
+- **Ask for as little as possible.** An address is enough, or no address at all. Connecting is optional, and looked-up addresses are not stored.
+- **Outlive the key.** The past is kept in a file, so losing the API takes away live wallets and nothing else.
 - **Easy to use for everyone.** Pages work with a keyboard, charts have text descriptions, and the drawing stops for people who prefer reduced motion.
 
 ## Limits
