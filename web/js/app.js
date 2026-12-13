@@ -1,5 +1,6 @@
-import { KINDS, ASSETS, UPCOMING, SAMPLE_WALLET, IS_SAMPLE, meta, ready, walletService, readWallet, tokenList, getEvents, getEvent, summarize, ringScale } from './data.js?v=20261213c';
-import { Fan, play, still, drawTrace, drawProfile, sparkPath, sparkKnotX, ringSvg, pct, shortDate, whenLabel } from './fan.js?v=20261213c';
+import { KINDS, ASSETS, UPCOMING, SAMPLE_WALLET, IS_SAMPLE, meta, ready, walletService, readWallet, tokenList, getEvents, getEvent, summarize, ringScale } from './data.js?v=20261213d';
+import { Fan, play, still, drawTrace, drawProfile, sparkPath, sparkKnotX, sparkFrame, ringSvg, pct, shortDate, whenLabel } from './fan.js?v=20261213d';
+import { Figure, LongThread, opening, drawBend, ringFrame } from './figure.js?v=20261213d';
 
 const view = document.getElementById('view');
 const tip = document.getElementById('tip');
@@ -9,6 +10,8 @@ let live = [];   // fans and timers owned by the current view
 let redraw = []; // canvases to repaint when the theme changes
 let quick = false; // a control was used: redraw briskly, without the arrival sequence
 let tracePlayer = null;
+const fig = new Figure(document.getElementById('figure'));
+let rose = null;  // what the figure shows on the current page
 let steps = {};  // where the arrow keys lead from the current page
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -78,16 +81,59 @@ function showTip(hit, x, y) {
   tip.style.left = `${left}px`; tip.style.top = `${Math.max(12, y - tip.offsetHeight - 14)}px`;
 }
 
+// ---------- the figure: the days that belong to the page, as one rose ----------
+
+const rowOf = (e) => ({ key: `${e.kind}|${e.id}`, e, ys: e.wide.slice(2), up: e.h24 >= 0 });
+const everyRelease = () => Object.keys(KINDS).flatMap((id) => getEvents(id, 'sol')).sort((a, b) => a.t0 - b.t0);
+const roseFrame = (scale) => (r) => ({ ...ringFrame(r.x + r.w / 2, r.y + r.h / 2, r.w * 0.385, r.w * 0.1, scale), soft: 1, deep: r.w * 0.26 });
+const dayLine = (e) => `<b>${KINDS[e.kind].short}, ${shortDate(e.id)}.</b> ${nameOf(e)} <span class="${sign(e.h24)}">${pct(e.h24)}</span> a day later`;
+const faceOf = (inner = '', cls = '') => `<div class="rose ${cls}" data-rose>${inner}</div><p class="day" data-day aria-hidden="true"></p>`;
+function roseOf(events, scale, more) {
+  const n = events.length;
+  return { host: view.querySelector('[data-rose]'), rows: events.map(rowOf), place: roseFrame(scale), tour: true,
+    alpha: n > 120 ? 0.36 : n > 40 ? 0.46 : n > 12 ? 0.62 : 0.9, width: n > 12 ? 0.85 : 1.3,
+    tell: (e) => { const el = view.querySelector('[data-day]'); if (!el) return; el.innerHTML = dayLine(e); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on'); },
+    pick: (e, frame) => { lifted = { at: performance.now(), from: [{ key: rowOf(e).key, row: rowOf(e), frame: { ...frame, alpha: 1, width: 1.6, deep: 0 } }] }; location.hash = `#/e/${e.kind}/${e.id}`; },
+    ...more };
+}
+
+// A day picked anywhere on a page is carried to the next one from where it was: a row's small chart, a ring, a line
+// in the table, a bead. This notes which threads those are and where they lie.
+let lifted = null;
+function sourceOf(a, x, y) {
+  const [, page, kind, id] = (a.getAttribute('href') ?? a.dataset.href).split('/');
+  if (page !== 'e' || !KINDS[kind]) return null;
+  const mini = a.querySelector('canvas.mini')?.fan;
+  if (mini) { const frame = mini.frames(); return mini.series.map((s) => ({ key: rowOf(s.e).key, row: rowOf(s.e), frame })); }
+  const e = id && (getEvent(kind, state.asset, id) ?? getEvent(kind, 'sol', id)); if (!e) return null;
+  const row = rowOf(e), one = (frame) => [{ key: row.key, row, frame }], scale = ringScale(getEvents(kind, e.asset));
+  const ring = a.querySelector('svg.ring'), spark = a.querySelector('svg.spark');
+  if (ring) { const r = ring.getBoundingClientRect(); return one(ringFrame(r.left + r.width / 2, r.top + r.height / 2, r.width * 0.3, r.width * 0.17, scale, { width: 1.5 })); }
+  if (spark?.getBoundingClientRect().width) return one(sparkFrame(spark, e.wide));
+  return one(ringFrame(x, y, 6, 2, scale, { width: 1.5 }));
+}
+const depart = (from) => { if (from) lifted = { at: performance.now(), from }; };
+document.addEventListener('click', (ev) => {
+  const a = ev.target.closest?.('a[href^="#/"], tr[data-href]');
+  if (a && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !still()) depart(sourceOf(a, ev.clientX, ev.clientY));
+}, true);
+
 function mountFan(id, opts, data) {
   const canvas = document.getElementById(id);
   if (!canvas) return null;
   const fan = new Fan(canvas, opts);
-  fan.set({ ...data, speed: quick ? 1.7 : 1 });
+  fan.set({ ...data, morph: quick, speed: quick ? 1.7 : 1 });
   live.push(() => fan.destroy());
-  redraw.push(() => fan.kick(true));
+  redraw.push(() => fan.draw());
   return fan;
 }
 const open = (e) => (location.hash = `#/e/${e.kind}/${e.id}`);
+// a line picked on a chart is lifted off it
+function openLine(e) {
+  const fan = document.getElementById('fan')?.fan ?? document.getElementById('hero')?.fan;
+  if (fan && fan.layer === 'wide') depart([{ key: rowOf(e).key, row: rowOf(e), frame: { ...fan.frames(), width: 2, alpha: 1 } }]);
+  open(e);
+}
 
 // ---------- home ----------
 
@@ -134,7 +180,7 @@ function home() {
       <p class="lede">A few scheduled US reports move every market each month: inflation, the Federal Reserve's interest rate, jobs. Catalyst lines them up, going back to ${first}, and shows what happened to SOL in the hours after each one: where the price went and how much was traded.</p>
       ${archive ? `<p class="archive"><b>This is the archive.</b> It holds every one of these releases up to ${longDate(last.id)}. New ones are no longer added, and everything on record still opens.</p>` : ''}
     </div>
-    ${next ? `<aside class="next">
+    <figure class="roseplate">${faceOf(next ? `<aside class="next">
       <p>The next announcement</p>
       <h2><a href="#/e/${next.kind}">${esc(KINDS[next.kind].name)}</a></h2>
       <p class="when">${localWhen(next.t0)}, ${esc(zoneName())} time</p>
@@ -144,7 +190,8 @@ function home() {
       <h2><a href="#/e/${last.kind}/${last.id}">${esc(KINDS[last.kind].name)}</a></h2>
       <p class="when">${longDate(last.id)}</p>
       <p class="count"><small>SOL an hour later</small><span class="${sign(last.h1)}">${pct(last.h1)}</span></p>
-    </aside>`}
+    </aside>`)}
+    <figcaption>All ${total} days as one face. Each line is the 24 hours after one release, clockwise from the gold dot. Outside the circle SOL was higher, inside it lower.</figcaption></figure>
   </section>
 
   <section class="plate">
@@ -171,11 +218,23 @@ function home() {
     <h2>The ${['', 'one', 'two', 'three', 'four', 'five'][kinds.length] ?? kinds.length} announcements Catalyst follows</h2>
     <p class="caption">Each small chart is the same picture as above for that announcement. Select a row to open it.</p>
     ${ledger}
+  </section>
+
+  <section class="long">
+    <h2>The whole record on one thread</h2>
+    <p class="caption">Every release since ${first}, in the order they came. At each gold dot the thread takes the shape of SOL's next 24 hours, green if the day ended higher and red if lower. At the end of a year it turns and runs back the other way. Select a day to open it.</p>
+    <canvas id="long" role="img" aria-label="${total} releases since ${first} drawn along one line, a row for each year"></canvas>
   </section>`;
 
-  mountFan('hero', { onHover: showTip, onPick: open }, { events, layer: 'wide', animate: true });
+  const every = everyRelease(), scales = Object.fromEntries(kinds.map((x) => [x.id, ringScale(getEvents(x.id, 'sol'))]));
+  rose = roseOf(every, ringScale(every) * 1.15);
+  const long = new LongThread(document.getElementById('long'), every, { scaleOf: (e) => scales[e.kind], onHover: (hit, x, y) => showTip(hit, x, y), onPick: (e, frame) => { depart([{ key: rowOf(e).key, row: rowOf(e), frame }]); open(e); } });
+  if (quick) { long.p = 1; long.draw(); }
+  live.push(() => long.destroy()); redraw.push(() => long.draw());
+
+  mountFan('hero', { onHover: showTip, onPick: openLine }, { events, layer: 'wide', animate: true });
   kinds.forEach((kind, i) => {
-    const mini = mountFan(`mini-${kind.id}`, { compact: true, delay: 250 + i * 160 }, { events: getEvents(kind.id, 'sol'), layer: 'wide', animate: true });
+    const mini = mountFan(`mini-${kind.id}`, { compact: true, delay: 250 + i * 160 }, { events: getEvents(kind.id, 'sol'), layer: 'wide', animate: !quick });
     document.getElementById(`mini-${kind.id}`).closest('.row').addEventListener('pointerenter', () => mini.replay(1.5));
   });
 
@@ -211,10 +270,13 @@ function eventPage(kindId) {
 
   view.innerHTML = `
   <nav class="crumb"><a href="#/">Overview</a><span>${esc(k.name)}</span></nav>
-  <section class="head">
-    <h1>${esc(k.name)}</h1>
-    <p class="lede">${esc(k.what)} ${esc(k.why)}</p>
-    <p class="facts">${esc(k.when)}. ${all.length} releases on this page, ${monthYear(all[0].id)} to ${monthYear(all[all.length - 1].id)}.</p>
+  <section class="head with-rose">
+    <div>
+      <h1>${esc(k.name)}</h1>
+      <p class="lede">${esc(k.what)} ${esc(k.why)}</p>
+      <p class="facts">${esc(k.when)}. ${all.length} releases on this page, ${monthYear(all[0].id)} to ${monthYear(all[all.length - 1].id)}.</p>
+    </div>
+    <figure class="roseplate">${faceOf(`<p class="mid"><b>${events.length}</b>${events.length === 1 ? 'day' : 'days'}</p>`)}</figure>
   </section>
 
   <section class="plate">
@@ -300,7 +362,9 @@ function eventPage(kindId) {
     ${rows.length > 12 ? `<button type="button" class="more" data-set="showAll" data-value="${!state.showAll}">${state.showAll ? 'Show the latest twelve' : `Show all ${rows.length} releases`}</button>` : ''}
   </section>`;
 
-  mountFan('fan', { onHover: showTip, onPick: open }, { events, layer: state.layer, animate: true, name: a.name });
+  rose = roseOf(events, ringScale(all) * 1.15);
+  mountBend(events[events.length - 1], ringScale(all));
+  mountFan('fan', { onHover: showTip, onPick: openLine }, { events, layer: state.layer, animate: true, name: a.name });
   const profile = document.getElementById('profile');
   if (profile) { const p = play(profile, (x) => drawProfile(profile, s.profile, x), { dur: quick ? 900 : 1700 }); live.push(p.stop); redraw.push(p.repaint); }
 }
@@ -309,7 +373,7 @@ function eventPage(kindId) {
 function ringGuide(e, scale, name) {
   if (!e) return '';
   return `<div class="guide">
-    <figure>${ringSvg(e, { size: 190, scale, detail: true })}<figcaption>${shortDate(e.id)}, as an example</figcaption></figure>
+    <figure data-bend><canvas id="bend" role="img" aria-label="The line of one day bending into its ring"></canvas><figcaption>${shortDate(e.id)}: the day's line, bent into its ring</figcaption></figure>
     <ul>
       <li><b>One ring is one release.</b> The gold dot on top is the moment the number came out.</li>
       <li><b>The line runs clockwise</b> through the 24 hours that followed, back round to the top.</li>
@@ -317,6 +381,13 @@ function ringGuide(e, scale, name) {
       <li><b class="up">A green ring</b> ended the day higher, <b class="down">a red one</b> lower. All rings share one scale, so a bigger bulge is a bigger move.</li>
     </ul>
   </div>`;
+}
+
+function mountBend(e, scale) {
+  const canvas = document.getElementById('bend'); if (!canvas || !e) return;
+  const p = play(canvas, (x) => drawBend(canvas, e, scale, x), { dur: quick ? 1600 : 4200 });
+  canvas.addEventListener('pointerenter', () => p.replay(4200));
+  live.push(p.stop); redraw.push(p.repaint);
 }
 
 function almanac(kindId, events, all) {
@@ -354,7 +425,7 @@ function releasePage(kindId, id) {
       <p class="lede">${esc(k.what)} This one came out at ${clock(e.t0, 'America/New_York')} in New York${clock(e.t0) === clock(e.t0, 'America/New_York') ? '' : `, ${clock(e.t0)} ${esc(zoneName())} time`}.${reading ? ` ${esc(reading)}.` : ''}</p>
       <p class="facts">This page follows ${a.name} through that one day, from the hour before the release to 24 hours after.</p>
     </div>
-    <figure>${ringSvg(e, { size: 236, scale, detail: true })}<figcaption><b class="${sign(e.h24)}">${a.name} ${pct(e.h24)} a day later.</b> The day as a ring: it starts at the gold dot and runs clockwise for 24 hours. Outside the grey circle ${a.name} was above its price at the release, inside it was below.</figcaption></figure>
+    <figure class="${still() ? '' : 'flown'}">${ringSvg(e, { size: 236, scale, detail: true })}<figcaption><b class="${sign(e.h24)}">${a.name} ${pct(e.h24)} a day later.</b> The day as a ring: it starts at the gold dot and runs clockwise for 24 hours. Outside the grey circle ${a.name} was above its price at the release, inside it was below.</figcaption></figure>
   </section>
 
   <section class="readout">
@@ -407,7 +478,9 @@ function releasePage(kindId, id) {
   const here = view.querySelector('.beads [aria-current]');
   if (here) { const strip = here.closest('.beads'); strip.scrollLeft = here.parentNode.offsetLeft - strip.clientWidth / 2; }
 
-  mountFan('fan', { onHover: showTip, onPick: open }, { events: all, layer: 'wide', highlight: id, animate: true, name: a.name });
+  const ring = view.querySelector('.with-ring .ring');
+  rose = { host: ring, solo: ring, rows: [rowOf(e)], alpha: 1, width: 2, knot: 4.2, place: (r) => ringFrame(r.x + r.w / 2, r.y + r.h / 2, r.w * 0.27, r.w * 0.15, scale) };
+  mountFan('fan', { onHover: showTip, onPick: openLine }, { events: all, layer: 'wide', highlight: id, animate: true, name: a.name });
   const trace = document.getElementById('trace');
   tracePlayer = null;
   if (trace) { tracePlayer = play(trace, (x) => drawTrace(trace, sol, x, 'SOL'), { dur: 3200 }); live.push(tracePlayer.stop); redraw.push(tracePlayer.repaint); }
@@ -498,9 +571,12 @@ function walletPage(example) {
     : w ? `<b>${esc(w.address.slice(0, 4))}…${esc(w.address.slice(-4))}</b> ${none('read a moment ago. Shares are by dollar value, among the tokens Coingecko lists.')}` : '';
   view.innerHTML = `
   <nav class="crumb"><a href="#/">Overview</a><span>Your tokens</span></nav>
-  <section class="head">
+  <section class="head with-rose">
+    <div>
     <h1>Your tokens after the last six inflation reports</h1>
     <p class="lede">${closed ? 'Choose the tokens you hold and see what each of them did in the day after recent CPI releases.' : 'Catalyst reads which tokens a Solana wallet holds, then shows what each of them did in the day after recent CPI releases. It only reads. Nothing is signed and nothing moves.'}</p>
+    </div>
+    <figure class="roseplate">${faceOf('<p class="mid"><b>6</b>CPI days</p>')}</figure>
   </section>
   ${!w ? ask : `
   <section class="holder">
@@ -514,6 +590,7 @@ function walletPage(example) {
   ${others.length ? `<p class="caption">Also held, with no record here yet: ${list(others)}.</p>` : ''}
   <p class="source">Data: ${example || w?.picked ? '' : 'balances and '}each token's price every hour, from the Coingecko API. Release times from the ${esc(KINDS.cpi?.publisher ?? 'publisher')}.</p>`}`;
 
+  rose = roseOf(recent, ringScale(getEvents('cpi', 'sol')) * 1.15);
   shown.forEach((t, i) => { if (!t.flat) mountFan(`tok-${t.id}`, { compact: true, delay: 200 + i * 140 }, { events: getEvents('cpi', t.id).slice(-6), layer: 'wide', animate: true }); });
 }
 
@@ -526,6 +603,7 @@ function methodPage() {
   <article class="prose">
     <h1>How the numbers are made</h1>
     <p class="lede">Every figure on this site comes from two things: an official calendar that says when something was announced, and a price or volume series from the Coingecko API. This page says which, and how they are put together.</p>
+    <figure class="flat"><div data-rose></div><figcaption>All ${everyRelease().length} days on one line, from the release on the left to a day later on the right.</figcaption></figure>
 
     <h2>The minute of release</h2>
     <p>A release is one scheduled announcement: a CPI report, a Federal Reserve decision, a jobs report or a PCE report, at the minute it was published. Release days and times come from the publisher of each report: the US Bureau of Labor Statistics for CPI and the employment report, the Bureau of Economic Analysis for PCE, and the Federal Reserve for rate decisions. Times are New York times, converted with the daylight saving rule in force on that day. PCE begins in 2025 because the release times of earlier reports could not be confirmed from the publisher's pages.</p>
@@ -560,6 +638,8 @@ function methodPage() {
     <h2>What this is not</h2>
     <p>Catalyst describes what happened. It does not say what will happen next, and nothing here is advice to buy or sell anything. A pattern across seventy releases can fail on the seventy-first.</p>
   </article>`;
+  const every = everyRelease();
+  rose = { host: view.querySelector('[data-rose]'), rows: every.map(rowOf), alpha: 0.3, width: 0.8, place: (r) => ({ kx: r.x + 6, ky: r.y + r.h / 2, len: r.w - 8, gain: (r.h * 0.5) / (ringScale(every) * 2), cap: r.h * 0.47, soft: 1, px: r.x + r.w / 2, py: r.y + r.h / 2 }) };
 }
 
 view.addEventListener('pointerover', (ev) => {
@@ -611,7 +691,7 @@ function enliven() {
 
 const TITLE = 'Catalyst: what Solana did after every big US announcement';
 function render() {
-  live.forEach((stop) => stop()); live = []; redraw = []; tip.hidden = true; steps = {};
+  live.forEach((stop) => stop()); live = []; redraw = []; rose = null; tip.hidden = true; steps = {};
   const [, a, b, c] = location.hash.replace(/^#/, '').split('/');
   document.querySelectorAll('[data-nav]').forEach((el) => el.toggleAttribute('aria-current', el.dataset.nav === (a || 'home')));
   if (!a) home();
@@ -623,14 +703,26 @@ function render() {
   enliven();
   const h1 = view.querySelector('h1');
   document.title = a && h1 ? `${h1.textContent} | Catalyst` : TITLE;
-  if (!quick) { view.classList.remove('in'); void view.offsetWidth; view.classList.add('in'); }
+  redraw.push(() => fig.draw());
+  if (quick) fig.show(rose, { dur: 1000, stagger: 120 });
+  else { view.classList.remove('in', 'out'); void view.offsetWidth; view.classList.add('in'); }
 }
 
 let lastRoute = '';
-window.addEventListener('hashchange', () => {
+let trip = 0;
+const toTop = () => window.scrollTo({ top: 0, behavior: 'instant' });
+window.addEventListener('hashchange', async () => {
+  const mine = ++trip, from = lifted && performance.now() - lifted.at < 600 ? lifted.from : null; lifted = null;
   const route = location.hash.split('/').slice(0, 3).join('/');
   if (route !== lastRoute) { state.showAll = false; state.reading = 'all'; }
-  lastRoute = route; render(); window.scrollTo(0, 0);
+  lastRoute = route;
+  // the words go first, the threads stay; then the new page comes up around them
+  if (!still() && !document.hidden) {
+    fig.leave(from); view.classList.add('out'); tip.hidden = true;
+    await new Promise((go) => setTimeout(go, 190));
+    if (mine !== trip) return;
+  }
+  render(); toTop(); fig.show(rose, { from: !!from });
 });
 
 function set(key, value) {
@@ -655,6 +747,11 @@ document.addEventListener('click', (ev) => {
     if (location.hash === '#/wallet') return redrawWallet();
     location.hash = '#/wallet'; return;
   }
+  if (ev.target.closest('[data-opening]')) {
+    if (still()) return;
+    if (location.hash.replace(/^#\/?/, '')) { history.pushState(null, '', '#/'); lastRoute = '#/'; trip++; }
+    toTop(); return begin();
+  }
   if (ev.target.closest('[data-replay]')) return void tracePlayer?.replay(9000);
   if (ev.target.closest('[data-caution-open]')) return caution.showModal();
   const answer = ev.target.closest('[data-caution]')?.dataset.caution;
@@ -669,9 +766,17 @@ document.addEventListener('click', (ev) => {
   if (row && !ev.target.closest('a')) location.hash = row.dataset.href;
   if (ev.target.closest('[data-theme-toggle]')) {
     const root = document.documentElement, dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-    root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('catalyst-theme', root.dataset.theme); } catch {}
-    redraw.forEach((paint) => paint());
+    const turn = () => {
+      root.dataset.theme = dark ? 'light' : 'dark';
+      try { localStorage.setItem('catalyst-theme', root.dataset.theme); } catch {}
+      redraw.forEach((paint) => paint());
+    };
+    if (!document.startViewTransition || still()) return turn();
+    // day and night open out of the button, like ink let into water
+    const r = ev.target.closest('[data-theme-toggle]').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    document.startViewTransition(turn).ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] }, { duration: 1150, easing: 'cubic-bezier(0.45, 0, 0.25, 1)', pseudoElement: '::view-transition-new(root)' }), () => {});
+    return;
   }
 });
 document.addEventListener('keydown', (ev) => {
@@ -690,15 +795,31 @@ document.addEventListener('submit', (ev) => {
 
 document.getElementById('sample').hidden = !IS_SAMPLE;
 lastRoute = location.hash.split('/').slice(0, 3).join('/');
+// The opening: the whole record leaves one minute, is wound up, and becomes the rose on the overview.
+function begin() {
+  document.documentElement.classList.add('opening');
+  const every = everyRelease();
+  opening(fig, { rows: every.map(rowOf) }, {
+    label: (n, e) => `${n === 1 ? 'release' : 'releases'}, ${monthYear(e.id)}`,
+    done: (fast) => {
+      document.documentElement.classList.toggle('briskly', !!fast);
+      try { sessionStorage.setItem('catalyst-opened', '1'); } catch {}
+      document.documentElement.classList.replace('opening', 'opened'); setTimeout(() => document.documentElement.classList.remove('opened', 'briskly'), 3000);
+      render(); toTop(); return rose;
+    },
+  });
+}
+
 // The pages do not wait long for the wallet service: if it answers late, only a page that depends on it is drawn again.
 const service = walletService().then((found) => { state.service = found; });
 const soon = Promise.race([service, new Promise((go) => setTimeout(go, 1200))]);
 Promise.all([ready, document.fonts.ready, soon]).then(() => {
   const then = state.service;
-  render();
+  if (document.documentElement.classList.contains('opening') && !document.hidden) begin();
+  else { document.documentElement.classList.remove('opening'); render(); fig.show(rose); }
   service.then(() => {
     const at = location.hash.split('/')[1] ?? '';
-    if (state.service === then || !['', 'wallet'].includes(at)) return;
+    if (state.service === then || !['', 'wallet'].includes(at) || document.documentElement.classList.contains('opening')) return;
     const y = window.scrollY; quick = true; render(); quick = false; window.scrollTo(0, y);
   });
 }, (err) => {

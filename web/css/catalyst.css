@@ -551,3 +551,77 @@ main > .says + .legend { margin-bottom: 0; }
 .tip .at b { font: 600 1.3rem/1 var(--serif); font-feature-settings: "tnum", "lnum"; }
 .tip em { display: block; margin-top: 0.4rem; font-size: 0.95rem; color: var(--ink2); }
 @media (hover: none) { .tip em { display: none; } }
+
+/* ---------- the figure: the page's days as one rose ----------
+   One canvas lies behind the words and is never taken away: the same threads are carried from page to page. */
+#figure { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; }
+#figure.above { z-index: 3; }
+.roseplate { margin: 0; display: grid; justify-items: center; gap: 0.15rem; text-align: center; }
+.rose { position: relative; width: min(100%, 27rem); aspect-ratio: 1; display: grid; place-items: center; align-content: center; }
+.rose > * { max-width: 49%; }
+.roseplate .day { min-height: 1.6em; font-size: 1.0625rem; color: var(--ink2); font-feature-settings: "tnum", "lnum"; }
+.roseplate .day b { font-weight: 500; color: var(--ink); }
+.roseplate figcaption { max-width: 25rem; color: var(--ink2); font-size: 1rem; font-style: italic; line-height: 1.35; }
+.intro { grid-template-columns: minmax(0, 1.35fr) minmax(20rem, 27rem); align-items: center; gap: 1.5rem clamp(1.5rem, 5vw, 4.5rem); }
+.rose .next { border: 0; padding: 0; text-align: center; }
+.rose .next::before { display: none; }
+.rose .next > p:first-child { font-size: 1.0625rem; line-height: 1.25; }
+.rose .next h2 { font-size: 1.5rem; line-height: 1.1; margin-top: 0.2rem; }
+.rose .next .when { font-size: 1rem; line-height: 1.25; margin-top: 0.3rem; }
+.rose .next .count { font-size: 1.75rem; margin-top: 0.55rem; white-space: nowrap; }
+.head.with-rose { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); gap: 1rem clamp(2rem, 6vw, 5rem); align-items: center; }
+.rose .mid { color: var(--ink2); font-style: italic; line-height: 1.2; }
+.rose .mid b { display: block; font: 500 2.6rem/1 var(--serif); font-feature-settings: "tnum", "lnum"; color: var(--ink); }
+.flat { margin: 1.6rem 0 0; }
+.flat > div { height: 7rem; }
+.flat figcaption { color: var(--ink2); font-size: 1rem; font-style: italic; margin-top: 0.3rem; }
+.guide { grid-template-columns: minmax(0, 21rem) minmax(0, 1fr); }
+.guide figure { width: 100%; }
+#bend { height: 230px; }
+.long canvas { margin-top: 1.4rem; }
+.long .caption { margin-top: 0.6rem; }
+.foot [data-opening] { font-style: italic; border-bottom: 1px solid var(--gold); line-height: 1.2; }
+
+/* on a release page the drawn ring takes over from the thread that flew in */
+.flown .ring { opacity: 0; }
+.flown .ring.landed { opacity: 1; transition: opacity 0.25s; }
+.flown .ring .line { stroke-dashoffset: 0 !important; transition: none !important; }
+.flown .ring .knot { transform: none !important; transition: none !important; }
+.flown .ring:not(.landed) .wash, .flown .ring:not(.landed) .tick, .flown .ring:not(.landed) text { opacity: 0 !important; }
+.flown .ring.landed .wash { transition: opacity 1s 0.1s; }
+.flown .ring.landed .tick, .flown .ring.landed text { transition: opacity 0.7s 0.25s; }
+
+/* the opening */
+.opening .top, .opening main, .opening .foot { opacity: 0; pointer-events: none; }
+html.opening { overflow: hidden; }
+div.opening { position: fixed; inset: 0; z-index: 4; pointer-events: none; }
+div.opening p { position: absolute; left: 0; right: 0; margin: auto; text-align: center; opacity: 0; transition: opacity 0.9s; }
+div.opening .line { top: 8vh; font: 500 clamp(1.6rem, 3.6vw, 2.7rem)/1.15 var(--serif); letter-spacing: -0.01em; padding: 0 1rem; }
+div.opening .count { bottom: 7vh; color: var(--ink2); font-size: 1.25rem; transition-delay: 0.35s; }
+div.opening .count b { display: block; font: 500 clamp(3rem, 7vw, 5.2rem)/1 var(--serif); color: var(--ink); font-feature-settings: "tnum", "lnum"; letter-spacing: -0.02em; }
+div.opening.on p { opacity: 1; }
+div.opening.off p, div.opening.off button { opacity: 0; transition: opacity 0.6s; }
+div.opening button { position: absolute; right: 1.6rem; bottom: 1.3rem; pointer-events: auto; font-style: italic; color: var(--ink2); border-bottom: 1px solid var(--rule); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .top, main, .foot { transition: opacity 1s 0.35s; }
+  main.in { animation: arrive 0.6s ease both; }
+  .opened main.in { animation: arrive 1.2s 0.95s ease both; }
+  .opened .top, .opened .foot { transition: opacity 1.2s 0.95s; }
+  .opened.briskly main.in { animation: arrive 0.6s 0.2s ease both; }
+  .opened.briskly .top, .opened.briskly .foot { transition: opacity 0.6s 0.2s; }
+  main.out { opacity: 0; transition: opacity 0.17s; animation: none; }
+  .roseplate .day.on { animation: arrive 0.8s ease both; }
+  .roseplate figcaption { animation: arrive 1s 0.9s ease both; }
+}
+/* day and night: only the new page moves, opening out of the button */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@media (max-width: 900px) {
+  .intro, .head.with-rose { grid-template-columns: 1fr; }
+  .rose { width: min(100%, 24rem); }
+  .head.with-rose .rose { width: min(72vw, 17rem); }
+}
+@media (max-width: 640px) {
+  .guide { grid-template-columns: 1fr; justify-items: stretch; }
+}

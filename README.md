@@ -197,6 +197,7 @@ web/
   index.html           one page; the sections are routes after the #
   js/app.js            the pages and everything you can press
   js/fan.js            the charts, drawn on canvas
+  js/figure.js         the moving figure: the opening, the rings and the page changes
   js/data.js           loads the data, works out the figures, asks for a wallet
   css/catalyst.css     day and night, desktop and phone
   data/events.json     the record the site reads

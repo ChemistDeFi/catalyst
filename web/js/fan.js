@@ -3,7 +3,7 @@
 // The threads are alive: they are drawn on in order, sway a little at rest, settle when one is
 // being read, and the one under the pointer is plucked. All of it stops for reduced motion.
 
-import { WIDE_T, CLOSE_T, stats } from './data.js?v=20261213c';
+import { WIDE_T, CLOSE_T, stats } from './data.js?v=20261213d';
 
 const SCALE = {
   wide: [[-120, 0], [0, 0.13], [240, 0.56], [1440, 1]],
@@ -35,6 +35,12 @@ function xinv(scale, f) {
   return scale[scale.length - 1][0];
 }
 
+// How far along the line each hour after the release lies, from 0 to 1, on the chart's own time scale.
+export const WARP = Array.from({ length: 25 }, (_, i) => (xf(SCALE.wide, i * 60) - xf(SCALE.wide, 0)) / (1 - xf(SCALE.wide, 0)));
+
+// What a chart showed when it was last taken off the page, so the next one can start from there.
+const ghosts = new Map();
+
 export function setup(canvas) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -65,6 +71,7 @@ export function whenLabel(t) {
 export class Fan {
   constructor(canvas, { compact = false, alive = !compact, delay = 0, onHover, onPick } = {}) {
     Object.assign(this, { canvas, compact, alive, delay, onHover, onPick });
+    canvas.fan = this; this.leavers = []; this.morph = null;
     this.series = []; this.layer = 'wide'; this.highlight = null; this.hover = null; this.pointer = null; this.pluck = null;
     this.born = -1e9; this.waiting = false; this.visible = false; this.raf = 0; this.calm = 0; this.last = 0; this.speed = 1;
     if (!compact) {
@@ -84,7 +91,7 @@ export class Fan {
     document.addEventListener('visibilitychange', this.onVisibility);
   }
 
-  set({ events, layer = 'wide', highlight = null, animate = false, speed = 1, name = 'SOL', knot = 'the release' }) {
+  set({ events, layer = 'wide', highlight = null, animate = false, morph = false, speed = 1, name = 'SOL', knot = 'the release' }) {
     this.name = name; this.knotLabel = knot;
     this.layer = layer; this.highlight = highlight; this.hover = null; this.pointer = null; this.speed = speed;
     this.times = layer === 'close' ? CLOSE_T : WIDE_T;
@@ -104,6 +111,17 @@ export class Fan {
     const lit = this.series.find((s) => s.e.id === highlight);
     if (lit) m = Math.max(m, Math.max(...lit.ys.map(Math.abs)));
     this.ym = m * 1.1; this.measured = false;
+    // a control was used: lines that stay run over to their new places, the others fade or are drawn in
+    const ghost = morph && !still() && ghosts.get(this.canvas.id);
+    this.morph = null; this.leavers = [];
+    if (ghost && ghost.layer === layer && performance.now() - ghost.at < 800) {
+      const fit = this.ym / ghost.ym, move = (ys) => ys.map((v) => v * fit), key = (e) => `${e.kind}|${e.id}`, now = new Set(this.series.map((s) => key(s.e)));
+      let kept = 0;
+      for (const s of this.series) { const was = ghost.rows.get(key(s.e)); if (was) { s.was = move(was.ys); kept++; } }
+      this.leavers = [...ghost.rows].filter(([k]) => !now.has(k)).map(([, v]) => ({ ys: move(v.ys), up: v.up }));
+      if (kept) { this.morph = { at: performance.now(), med: move(ghost.med), lo: move(ghost.lo), hi: move(ghost.hi) }; animate = false; }
+      else this.morph = { at: performance.now(), only: true };
+    }
     if (animate && !still()) {
       const r = this.canvas.getBoundingClientRect();
       const onScreen = r.width > 0 && r.top < window.innerHeight * 0.92 && r.bottom > 0;
@@ -124,7 +142,7 @@ export class Fan {
     const age = (now - this.born) * this.speed;
     if (age > -6000 && age < 2400) return 2;
     if (this.pluck && now - this.pluck.at < 1500) return 2;
-    if (this.settling) return 2;
+    if (this.settling || (this.morph && now - this.morph.at < 1250)) return 2;
     return this.alive && this.visible ? 1 : 0;
   }
 
@@ -146,6 +164,13 @@ export class Fan {
     const X = (t) => pad.l + xf(scale, t) * (g.w - pad.l - pad.r);
     const Y = (v) => pad.t + (1 - (v + this.ym) / (2 * this.ym)) * (g.h - pad.t - pad.b);
     return { ...g, pad, scale, X, Y };
+  }
+
+  // where the threads of this chart lie in the window, for the figure that carries them to the next page
+  frames() {
+    const { w, h, pad, X, Y } = this.geometry(), r = this.canvas.getBoundingClientRect(), last = this.times[this.times.length - 1];
+    const gain = (h - pad.t - pad.b) / 2 / this.ym, kx = r.left + X(0), ky = r.top + Y(0), len = (X(Math.min(last, 1440)) - X(0));
+    return { kx, ky, len, gain, cap: (h - pad.t - pad.b) / 2, warp: 1, px: kx + len / 2, py: ky, width: this.compact ? 0.8 : 1, alpha: this.compact ? 0.4 : 0.5 };
   }
 
   // lengths and positions that only change with the data or the size
@@ -182,6 +207,11 @@ export class Fan {
     const quiet = still(), age = quiet ? 1e9 : (now - this.born) * this.speed;
     const focus = this.hover?.e.id ?? this.highlight;
 
+    const q = this.morph ? easeInOut(span(now - this.morph.at, 0, 1150)) : 1;
+    if (q >= 1 && this.morph) { this.morph = null; this.leavers = []; for (const s of this.series) s.was = null; }
+    const blend = (was, ys) => (was && q < 1 ? ys.map((v, i) => was[i] + (v - was[i]) * q) : ys), m = this.morph?.only ? null : this.morph;
+    const med = blend(m?.med, this.med), lo = blend(m?.lo, this.lo), hi = blend(m?.hi, this.hi);
+
     // the sway settles while a thread is being read
     const want = this.alive && !quiet && !this.hover ? 1 : 0;
     this.calm += (want - this.calm) * 0.07;
@@ -214,21 +244,26 @@ export class Fan {
     const wash = span(age, 900, 800);
     if (wash > 0) {
       ctx.beginPath();
-      for (let i = zero; i <= last; i++) ctx.lineTo(X(t[i]), Y(this.hi[i]));
-      for (let i = last; i >= zero; i--) ctx.lineTo(X(t[i]), Y(this.lo[i]));
+      for (let i = zero; i <= last; i++) ctx.lineTo(X(t[i]), Y(hi[i]));
+      for (let i = last; i >= zero; i--) ctx.lineTo(X(t[i]), Y(lo[i]));
       ctx.closePath(); ctx.globalAlpha = (focus ? 0.07 : 0.13) * wash; ctx.fillStyle = c.gold; ctx.fill();
     }
 
     ctx.save();
     ctx.beginPath(); ctx.rect(0, pad.t - 3, w, h - pad.t - pad.b + 6); ctx.clip();
     const dim = focus ? 0.28 : 1, thin = this.compact ? 0.7 : 1;
+    // the lines that were here before the control was used
+    if (this.leavers.length && q < 1) {
+      ctx.lineWidth = thin; ctx.globalAlpha = 0.46 * Math.max(0, 1 - q * 1.8);
+      for (const s of this.leavers) { ctx.strokeStyle = s.up ? c.up : c.down; this.trace(ctx, s.ys, zero, last, X, Y); ctx.stroke(); }
+    }
     // before the release: one bundle, drawn in from the left
     const pre = easeOut(span(age, 0, 420));
     if (pre > 0) {
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, X(t[0]) + (X(0) - X(t[0])) * pre + 0.5, h); ctx.clip();
       ctx.lineWidth = thin; ctx.globalAlpha = 0.34 * dim; ctx.strokeStyle = c.ink2;
-      for (const s of this.series) if (s.e.id !== focus) { this.trace(ctx, s.ys, 0, zero, X, Y); ctx.stroke(); }
+      for (const s of this.series) if (s.e.id !== focus) { this.trace(ctx, blend(s.was, s.ys), 0, zero, X, Y); ctx.stroke(); }
       ctx.restore();
     }
     // after it: each thread leaves the knot in its own time
@@ -238,9 +273,9 @@ export class Fan {
       const p = easeOut(span(age, 380 + s.d * 560, 950));
       if (p <= 0) continue;
       ctx.setLineDash(p < 1 ? [s.len * p, s.len + 40] : []);
-      ctx.globalAlpha = (this.compact && this.series.length > 12 ? 0.3 : 0.46) * dim;
+      ctx.globalAlpha = (this.compact && this.series.length > 12 ? 0.3 : 0.46) * dim * (m && !s.was ? q : 1);
       ctx.strokeStyle = s.ys[last] >= 0 ? c.up : c.down;
-      this.trace(ctx, s.ys, zero, last, X, Y, sway(s)); ctx.stroke();
+      this.trace(ctx, blend(s.was, s.ys), zero, last, X, Y, sway(s)); ctx.stroke();
     }
 
     // the median thread
@@ -248,9 +283,9 @@ export class Fan {
     ctx.globalAlpha = 1;
     if (pm > 0) {
       ctx.setLineDash(pm < 1 ? [this.medLen * pm, this.medLen + 40] : []);
-      if (!this.compact) { ctx.strokeStyle = c.bg; ctx.lineWidth = 5.5; this.trace(ctx, this.med, 0, last, X, Y); ctx.stroke(); }
+      if (!this.compact) { ctx.strokeStyle = c.bg; ctx.lineWidth = 5.5; this.trace(ctx, med, 0, last, X, Y); ctx.stroke(); }
       ctx.strokeStyle = c.gold; ctx.lineWidth = this.compact ? 1.4 : 2.4;
-      this.trace(ctx, this.med, 0, last, X, Y); ctx.stroke();
+      this.trace(ctx, med, 0, last, X, Y); ctx.stroke();
     }
     ctx.setLineDash([]);
 
@@ -263,10 +298,10 @@ export class Fan {
         if (Math.abs(k) > 0.05) off = (i) => k * Math.sin(Math.PI * this.across[i]);
       }
       if (pf > 0) {
-        const total = f.len * 1.25;
+        const total = f.len * 1.25, ys = blend(f.was, f.ys);
         ctx.setLineDash(pf < 1 ? [total * pf, total + 40] : []);
-        ctx.strokeStyle = c.bg; ctx.lineWidth = 5; this.trace(ctx, f.ys, 0, last, X, Y, off); ctx.stroke();
-        ctx.strokeStyle = c.ink; ctx.lineWidth = 2; this.trace(ctx, f.ys, 0, last, X, Y, off); ctx.stroke();
+        ctx.strokeStyle = c.bg; ctx.lineWidth = 5; this.trace(ctx, ys, 0, last, X, Y, off); ctx.stroke();
+        ctx.strokeStyle = c.ink; ctx.lineWidth = 2; this.trace(ctx, ys, 0, last, X, Y, off); ctx.stroke();
         ctx.setLineDash([]);
       }
     }
@@ -337,7 +372,7 @@ export class Fan {
       ctx.fillText(whenLabel(pt), x + (right ? -7 : 7), h - pad.b - 6); ctx.globalAlpha = 1;
     }
 
-    const named = span(age, 1750, 450);
+    const named = span(age, 1750, 450) * (m ? span(q, 0.75, 0.25) : 1);
     if (named > 0 && w >= 620) {
       // name the ends: what each one is, then its figure
       const labels = [], endWord = this.layer === 'close' ? 'after 4 hours' : 'a day later';
@@ -390,6 +425,7 @@ export class Fan {
   }
 
   destroy() {
+    if (!this.compact && this.series.length) ghosts.set(this.canvas.id, { at: performance.now(), layer: this.layer, ym: this.ym, med: this.med, lo: this.lo, hi: this.hi, rows: new Map(this.series.map((s) => [`${s.e.kind}|${s.e.id}`, { ys: s.ys, up: s.ys[s.ys.length - 1] >= 0 }])) });
     this.ro.disconnect(); this.io.disconnect(); cancelAnimationFrame(this.raf);
     document.removeEventListener('visibilitychange', this.onVisibility);
   }
@@ -572,4 +608,11 @@ export function ringSvg(ev, { size = 72, scale = 5, detail = false } = {}) {
     }
   }
   return `<svg class="ring ${ev.h24 >= 0 ? 'up' : 'down'}" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true"><circle class="base" cx="${c}" cy="${c}" r="${n(R)}"/><path class="wash" d="${wash}"/>${marks}<path class="line" d="${line}" pathLength="1"/><circle class="knot" cx="${n(start[0])}" cy="${n(start[1])}" r="${detail ? 4.2 : 2.4}"/></svg>`;
+}
+
+// Where a table row's small line lies in the window.
+export function sparkFrame(svg, ys) {
+  const r = svg.getBoundingClientRect(), k = r.width / 96; let m = 0.5; for (const y of ys) m = Math.max(m, Math.abs(y));
+  const x0 = xf(SCALE.wide, 0) * 96 * k, len = 96 * k - x0;
+  return { kx: r.left + x0, ky: r.top + r.height / 2, len, gain: (11 / m) * k, cap: r.height, warp: 1, px: r.left + r.width / 2, py: r.top + r.height / 2, width: 1.2 };
 }
