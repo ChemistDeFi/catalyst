@@ -222,7 +222,7 @@ tr:hover td a { text-decoration: underline; text-decoration-color: var(--gold); 
 .tokens dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
 .tokens dd { font-size: 1.25rem; margin: 0; }
 .tokens .empty { margin-top: 1.2rem; }
-.tokens + .caption { margin-top: 2rem; }
+.tokens + .caption, #view > .tokens + .source { margin-top: 2rem; }
 
 /* ---------- method ---------- */
 .prose { max-width: 46rem; }

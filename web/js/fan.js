@@ -3,7 +3,7 @@
 // The threads are alive: they are drawn on in order, sway a little at rest, settle when one is
 // being read, and the one under the pointer is plucked. All of it stops for reduced motion.
 
-import { WIDE_T, CLOSE_T, stats } from './data.js?v=20261213';
+import { WIDE_T, CLOSE_T, stats } from './data.js?v=20261213b';
 
 const SCALE = {
   wide: [[-120, 0], [0, 0.13], [240, 0.56], [1440, 1]],

@@ -1,5 +1,5 @@
-import { KINDS, ASSETS, UPCOMING, SAMPLE_WALLET, IS_SAMPLE, meta, ready, readWallet, getEvents, getEvent, summarize, ringScale } from './data.js?v=20261213';
-import { Fan, play, still, drawTrace, drawProfile, sparkPath, sparkKnotX, ringSvg, pct, shortDate, whenLabel } from './fan.js?v=20261213';
+import { KINDS, ASSETS, UPCOMING, SAMPLE_WALLET, IS_SAMPLE, meta, ready, readWallet, getEvents, getEvent, summarize, ringScale } from './data.js?v=20261213b';
+import { Fan, play, still, drawTrace, drawProfile, sparkPath, sparkKnotX, ringSvg, pct, shortDate, whenLabel } from './fan.js?v=20261213b';
 
 const view = document.getElementById('view');
 const tip = document.getElementById('tip');
@@ -341,7 +341,7 @@ function releasePage(kindId, id) {
   <section class="head with-ring">
     <div>
       <h1>${k.short} release, ${longDate(id)}</h1>
-      <p class="lede">${esc(k.what)} This one came out at ${clock(e.t0, 'America/New_York')} in New York, ${clock(e.t0)} ${esc(zoneName())} time.${reading ? ` ${esc(reading)}.` : ''}</p>
+      <p class="lede">${esc(k.what)} This one came out at ${clock(e.t0, 'America/New_York')} in New York${clock(e.t0) === clock(e.t0, 'America/New_York') ? '' : `, ${clock(e.t0)} ${esc(zoneName())} time`}.${reading ? ` ${esc(reading)}.` : ''}</p>
       <p class="facts">This page follows ${a.name} through that one day, from the hour before the release to 24 hours after.</p>
     </div>
     <figure>${ringSvg(e, { size: 236, scale, detail: true })}<figcaption><b class="${sign(e.h24)}">${a.name} ${pct(e.h24)} a day later.</b> The day as a ring: it starts at the gold dot and runs clockwise for 24 hours. Outside the grey circle ${a.name} was above its price at the release, inside it was below.</figcaption></figure>
